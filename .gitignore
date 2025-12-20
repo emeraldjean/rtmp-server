@@ -1,0 +1,5 @@
+.env
+.cursor
+.cursor/
+build-and-push.sh
+rtmp-server
