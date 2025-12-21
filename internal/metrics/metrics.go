@@ -101,14 +101,25 @@ var (
 		Help: "Total number of errors by type",
 	}, []string{"type"})
 
+	// Backpressure metrics
+	framesDropped = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "rtmp_frames_dropped_total",
+		Help: "Total number of frames dropped due to viewer buffer overflow",
+	})
+
+	viewersDisconnectedSlow = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "rtmp_viewers_disconnected_slow_total",
+		Help: "Total number of viewers disconnected due to slow consumption",
+	})
+
 	// Note: Go runtime metrics (go_goroutines, go_memstats_*, etc.) are
 	// automatically provided by Prometheus's default Go collector when using
 	// promhttp.Handler(). We don't need to register them manually.
 
 	// Internal tracking
-	mu                sync.RWMutex
-	activeConnections int
-	activeStreams     int
+	mu                 sync.RWMutex
+	activeConnections  int
+	activeStreams      int
 	totalBytesReceived float64
 	totalBytesSent     float64
 	lastBytesReceived  float64
@@ -202,6 +213,16 @@ func Error(errorType string) {
 	errorsTotal.WithLabelValues(errorType).Inc()
 }
 
+// FrameDropped records a dropped frame due to buffer overflow
+func FrameDropped() {
+	framesDropped.Inc()
+}
+
+// ViewerDisconnectedSlow records a viewer disconnected due to slow consumption
+func ViewerDisconnectedSlow() {
+	viewersDisconnectedSlow.Inc()
+}
+
 // GetActiveConnections returns the current number of active connections
 func GetActiveConnections() int {
 	mu.RLock()
@@ -227,7 +248,7 @@ func updateThroughputMetrics() {
 	for range ticker.C {
 		mu.Lock()
 		now := time.Now()
-		
+
 		if lastUpdateTime.IsZero() {
 			lastUpdateTime = now
 			lastBytesReceived = totalBytesReceived
@@ -247,9 +268,8 @@ func updateThroughputMetrics() {
 			lastBytesReceived = totalBytesReceived
 			lastBytesSent = totalBytesSent
 		}
-		
+
 		lastUpdateTime = now
 		mu.Unlock()
 	}
 }
-

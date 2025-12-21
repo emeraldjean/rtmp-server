@@ -1,6 +1,40 @@
+# Environment files
 .env
-.cursor
+
+# IDE files
 .cursor/
-build-and-push.sh
-./rtmp-server
+.vscode/
+.idea/
+
+# Build artifacts
+bin/
+rtmp-server
+*.exe
+
+# Log files
+*.log
+logs/
+
+# Test outputs and temporary files
+*.mp4
+*.flv
+*.ts
+*.m3u8
+itest.mp4
 ember_fire.mp4
+
+# Metrics dumps
+metrics*.txt
+
+# Scripts and utilities
+scripts/
+build-and-push.sh
+test-*.sh
+*.sh
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Go build cache
+.cache/

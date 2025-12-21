@@ -8,10 +8,23 @@ A high-performance, production-ready RTMP (Real-Time Messaging Protocol) server 
 
 ## Features
 
-- Accepts RTMP connections on port 1935 (configurable via `RTMP_PORT` environment variable)
-- Performs RTMP handshake
-- Logs connection and stream information
-- Ready for extension to process/forward/store streams
+- **Full RTMP Protocol Support**: Complete RTMP server implementation using the go-rtmp library
+- **Live Streaming**: Real-time audio and video forwarding from publishers to viewers
+- **Industry Standard Compatibility**: Tested with FFmpeg and VLC clients
+- **Multi-Client Support**: Handles multiple concurrent publishers and viewers
+- **Comprehensive Metrics**: Prometheus metrics with detailed connection and stream statistics
+- **Health Monitoring**: Built-in health checks and status endpoints
+- **Production Ready**: Docker containerization and Kubernetes deployment support
+- **Configurable**: Environment-based configuration for ports and settings
+
+### RTMP Features
+
+- RTMP handshake and connection management
+- Stream publishing (push) support
+- Stream playback (pull) support
+- Real-time media forwarding between publishers and viewers
+- Automatic stream management and cleanup
+- Connection state tracking and error handling
 
 ## Quick Start
 
@@ -36,6 +49,37 @@ make status
 ```
 
 See the [Makefile Commands](#makefile-commands) section below for all available commands.
+
+## Testing RTMP Streaming
+
+The server supports full RTMP live streaming. Test it with industry-standard clients:
+
+### Terminal 1: Start RTMP Server
+```bash
+make run
+```
+
+### Terminal 2: Publish a Stream (using FFmpeg)
+```bash
+# Audio-only stream
+ffmpeg -f lavfi -i "sine=frequency=1000:duration=60" -f flv rtmp://localhost:1935/live/test
+
+# Video stream
+ffmpeg -f lavfi -i "testsrc=duration=60:size=640x480:rate=30" -f flv rtmp://localhost:1935/live/test
+```
+
+### Terminal 3: Play the Stream (using FFmpeg)
+```bash
+ffmpeg -i "rtmp://localhost:1935/live/test" -f null -
+```
+
+### Terminal 4: Play with VLC
+```bash
+vlc rtmp://localhost:1935/live/test
+```
+
+### Multiple Viewers
+Open multiple terminals with FFmpeg/VLC players - all will receive the same live stream simultaneously.
 
 ## Building
 
@@ -97,11 +141,38 @@ kubectl logs -l app=rtmp-server -f
 
 ## Testing
 
-Once deployed, you can test the RTMP server using `ffmpeg`:
+### Integration Testing
+
+The project includes an integration test that verifies RTMP publish and play functionality:
+
+```bash
+# Run integration test (requires ffmpeg)
+make itest
+
+# Run full CI pipeline
+make ci
+```
+
+The integration test will:
+- Generate a test video (`./itest.mp4`) if missing
+- Start the RTMP server
+- Publish a stream via ffmpeg for ~5 seconds
+- Play the stream via ffmpeg while publishing
+- Verify `/healthz` and `/metrics` endpoints
+- Verify metrics increment (handshakes, bytes sent/received)
+
+**Note:** If `ffmpeg` is not available, set `ALLOW_ITEST_SKIP=1` to skip the integration test.
+
+### Manual Testing
+
+You can also test the RTMP server manually using `ffmpeg`:
 
 ```bash
 # Publish a stream (replace with your service IP/domain)
 ffmpeg -re -i input.mp4 -c copy -f flv rtmp://<rtmp-server-service-ip>:1935/live/stream
+
+# Play a stream
+ffplay rtmp://<rtmp-server-service-ip>:1935/live/stream
 ```
 
 ## Quick Reference
@@ -121,9 +192,14 @@ The project includes a comprehensive Makefile with common development and deploy
 
 ### Development Commands
 
-- `make build` - Build the RTMP server binary locally
+- `make doctor` - Check environment and tool availability
+- `make fmt` - Format Go code
+- `make vet` - Run go vet
+- `make build` - Build the RTMP server binary to `./bin/rtmp-server`
 - `make run` - Build and run the RTMP server locally (port 1935)
-- `make test` - Run tests
+- `make test` - Run unit tests
+- `make itest` - Run integration test (requires ffmpeg)
+- `make ci` - Run full CI pipeline (doctor -> fmt -> vet -> test -> build -> itest)
 - `make deps` - Download and tidy Go dependencies
 - `make clean` - Remove build artifacts and binary
 
@@ -247,24 +323,42 @@ Comprehensive documentation is available in the `docs/` directory:
 
 ## Architecture
 
-The server implements a complete RTMP handshake and connection handling system with comprehensive metrics and monitoring. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed architecture documentation.
+The server implements a complete RTMP live streaming server using the go-rtmp library for protocol compliance. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed architecture documentation.
 
-**Current Features:**
-- RTMP handshake implementation
-- Connection lifecycle management
-- Stream tracking and metrics
-- Comprehensive Prometheus metrics
-- Web dashboard for monitoring
-- Go runtime performance tracking
+### Core Components
 
-**Current Limitations:**
-- **RTMP Protocol**: The server currently implements the RTMP handshake and accepts connections, but does not yet fully implement RTMP protocol commands (connect, publish, etc.). This means that while connections are accepted and data is received, some RTMP clients (like FFmpeg) may fail because they expect protocol responses. This is a foundation that can be extended with full RTMP protocol support.
+- **RTMP Protocol Handler**: Uses go-rtmp library for full RTMP protocol support
+- **Stream Manager**: Manages publishers, viewers, and stream forwarding
+- **Media Forwarding**: Real-time audio/video forwarding from publishers to viewers
+- **Metrics System**: Comprehensive Prometheus metrics and monitoring
+- **Web Dashboard**: Real-time statistics and health monitoring
 
-**Extensibility:**
-The architecture is designed for easy extension to:
-- Parse RTMP chunks and commands (connect, publish, play, etc.)
-- Handle stream publishing and playback
-- Forward streams to other services
+### Implemented Features
+
+- ✅ **Full RTMP Protocol**: Complete handshake, commands, and media streaming
+- ✅ **Live Streaming**: Real-time media forwarding between publishers and viewers
+- ✅ **Multi-Client Support**: Multiple concurrent publishers and viewers
+- ✅ **Industry Compatibility**: Tested with FFmpeg, VLC, and other RTMP clients
+- ✅ **Production Monitoring**: Comprehensive metrics, health checks, and dashboards
+- ✅ **Docker/Kubernetes**: Containerized deployment ready
+
+### Stream Architecture
+
+```
+Publisher → RTMP Server → Multiple Viewers
+    ↓           ↓           ↓
+  OnAudio()  Forwarding  RTMP Messages
+  OnVideo()   Engine     (Audio/Video chunks)
+```
+
+### Extensibility
+
+The modular design allows easy extension for:
+- Stream recording and storage
+- Transcoding and format conversion
+- CDN integration and distribution
+- Authentication and access control
+- Analytics and usage tracking
 - Store streams to disk or object storage
 - Integrate with transcoding services
 

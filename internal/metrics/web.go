@@ -264,12 +264,12 @@ type StatsData struct {
 	GoMemoryAlloc         string
 	GoMemorySys           string
 	GoMemoryHeapAlloc     string
-	GoMemoryHeapInuse      string
-	GoMemoryStackInuse     string
+	GoMemoryHeapInuse     string
+	GoMemoryStackInuse    string
 	GoGcTotal             string
-	ErrorsTotal            string
-	ErrorBreakdown         []ErrorType
-	Timestamp              string
+	ErrorsTotal           string
+	ErrorBreakdown        []ErrorType
+	Timestamp             string
 }
 
 type ErrorType struct {
@@ -328,7 +328,7 @@ func getGoMetricValue(metricName string) float64 {
 	if err != nil {
 		return 0
 	}
-	
+
 	for _, mf := range metricFamilies {
 		if mf.GetName() == metricName {
 			for _, metric := range mf.GetMetric() {
@@ -348,28 +348,28 @@ func getGoMetricValue(metricName string) float64 {
 func HandleStats(w http.ResponseWriter, r *http.Request) {
 	// Collect all metrics
 	data := StatsData{
-		ConnectionsTotal:      fmt.Sprintf("%.0f", getMetricValue(connectionsTotal)),
-		ConnectionsActive:     fmt.Sprintf("%.0f", getMetricValue(connectionsActive)),
-		HandshakesTotal:       fmt.Sprintf("%.0f", getMetricValue(handshakesTotal)),
-		HandshakesSuccessful:  fmt.Sprintf("%.0f", getMetricValue(handshakesSuccessful)),
-		HandshakesFailed:      fmt.Sprintf("%.0f", getMetricValue(handshakesFailed)),
-		StreamsTotal:          fmt.Sprintf("%.0f", getMetricValue(streamsTotal)),
-		StreamsActive:         fmt.Sprintf("%.0f", getMetricValue(streamsActive)),
-		StreamMinutesTotal:    fmt.Sprintf("%.1f", getMetricValue(streamMinutesTotal)),
-		BytesReceived:         formatBytes(getMetricValue(bytesReceived)),
-		BytesSent:             formatBytes(getMetricValue(bytesSent)),
-		ThroughputReceived:    formatBytes(getMetricValue(throughputReceived)) + "/s",
-		ThroughputSent:        formatBytes(getMetricValue(throughputSent)) + "/s",
-		PacketsReceived:       fmt.Sprintf("%.0f", getMetricValue(packetsReceived)),
-		PacketsSent:           fmt.Sprintf("%.0f", getMetricValue(packetsSent)),
-		GoGoroutines:          fmt.Sprintf("%.0f", getGoMetricValue("go_goroutines")),
-		GoMemoryAlloc:         formatBytes(getGoMetricValue("go_memstats_alloc_bytes")),
-		GoMemorySys:           formatBytes(getGoMetricValue("go_memstats_sys_bytes")),
-		GoMemoryHeapAlloc:     formatBytes(getGoMetricValue("go_memstats_heap_alloc_bytes")),
-		GoMemoryHeapInuse:     formatBytes(getGoMetricValue("go_memstats_heap_inuse_bytes")),
-		GoMemoryStackInuse:    formatBytes(getGoMetricValue("go_memstats_stack_inuse_bytes")),
-		GoGcTotal:             fmt.Sprintf("%.0f", getGoMetricValue("go_memstats_gc_duration_seconds_count")),
-		Timestamp:             time.Now().Format("2006-01-02 15:04:05 MST"),
+		ConnectionsTotal:     fmt.Sprintf("%.0f", getMetricValue(connectionsTotal)),
+		ConnectionsActive:    fmt.Sprintf("%.0f", getMetricValue(connectionsActive)),
+		HandshakesTotal:      fmt.Sprintf("%.0f", getMetricValue(handshakesTotal)),
+		HandshakesSuccessful: fmt.Sprintf("%.0f", getMetricValue(handshakesSuccessful)),
+		HandshakesFailed:     fmt.Sprintf("%.0f", getMetricValue(handshakesFailed)),
+		StreamsTotal:         fmt.Sprintf("%.0f", getMetricValue(streamsTotal)),
+		StreamsActive:        fmt.Sprintf("%.0f", getMetricValue(streamsActive)),
+		StreamMinutesTotal:   fmt.Sprintf("%.1f", getMetricValue(streamMinutesTotal)),
+		BytesReceived:        formatBytes(getMetricValue(bytesReceived)),
+		BytesSent:            formatBytes(getMetricValue(bytesSent)),
+		ThroughputReceived:   formatBytes(getMetricValue(throughputReceived)) + "/s",
+		ThroughputSent:       formatBytes(getMetricValue(throughputSent)) + "/s",
+		PacketsReceived:      fmt.Sprintf("%.0f", getMetricValue(packetsReceived)),
+		PacketsSent:          fmt.Sprintf("%.0f", getMetricValue(packetsSent)),
+		GoGoroutines:         fmt.Sprintf("%.0f", getGoMetricValue("go_goroutines")),
+		GoMemoryAlloc:        formatBytes(getGoMetricValue("go_memstats_alloc_bytes")),
+		GoMemorySys:          formatBytes(getGoMetricValue("go_memstats_sys_bytes")),
+		GoMemoryHeapAlloc:    formatBytes(getGoMetricValue("go_memstats_heap_alloc_bytes")),
+		GoMemoryHeapInuse:    formatBytes(getGoMetricValue("go_memstats_heap_inuse_bytes")),
+		GoMemoryStackInuse:   formatBytes(getGoMetricValue("go_memstats_stack_inuse_bytes")),
+		GoGcTotal:            fmt.Sprintf("%.0f", getGoMetricValue("go_memstats_gc_duration_seconds_count")),
+		Timestamp:            time.Now().Format("2006-01-02 15:04:05 MST"),
 	}
 
 	// Calculate averages using histogram sum/count
@@ -443,4 +443,3 @@ func HandleStats(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
-

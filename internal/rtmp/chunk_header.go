@@ -14,10 +14,10 @@ type ChunkBasicHeader struct {
 
 // ChunkMessageHeader represents the RTMP chunk message header
 type ChunkMessageHeader struct {
-	Timestamp       uint32 // 3 bytes (or 4 if extended)
-	MessageLength   uint32 // 3 bytes
-	MessageTypeID   uint8  // 1 byte
-	MessageStreamID uint32 // 4 bytes (little-endian)
+	Timestamp         uint32 // 3 bytes (or 4 if extended)
+	MessageLength     uint32 // 3 bytes
+	MessageTypeID     uint8  // 1 byte
+	MessageStreamID   uint32 // 4 bytes (little-endian)
 	ExtendedTimestamp uint32 // 4 bytes (if timestamp == 0xFFFFFF)
 }
 
@@ -245,4 +245,3 @@ func WriteChunkMessageHeader(w io.Writer, format uint8, header *ChunkMessageHead
 
 	return nil
 }
-

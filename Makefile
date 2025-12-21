@@ -5,9 +5,10 @@
 
 # Go command - can be overridden with GO=path/to/go make build
 # Example: GO=/usr/local/go/bin/go make build
-GO ?= go
+# Try to find go in common locations if not in PATH
+GO ?= $(shell command -v go 2>/dev/null || which go 2>/dev/null || echo "/usr/local/go/bin/go")
 
-.PHONY: help build run clean test deps docker-build docker-push docker-deploy deploy restart logs status port-forward metrics-forward
+.PHONY: help doctor fmt vet build run clean test deps itest ci docker-build docker-push docker-deploy deploy restart logs status port-forward metrics-forward
 
 # Default target - show help menu
 help:
@@ -39,17 +40,47 @@ help:
 	@echo "  make deploy && make port-forward    - Deploy and access locally"
 	@echo ""
 
+# Check environment and tools
+doctor:
+	@echo "=== Environment Check ==="
+	@echo "Working directory: $$(pwd)"
+	@echo "Go binary: $$(command -v go || which go || echo 'go-not-found')"
+	@if command -v go >/dev/null 2>&1 || which go >/dev/null 2>&1; then \
+		echo "Go version: $$(go version)"; \
+		echo "GOROOT: $$(go env GOROOT)"; \
+		echo "GOPATH: $$(go env GOPATH)"; \
+		echo "GOMOD: $$(go env GOMOD)"; \
+		echo "GOOS: $$(go env GOOS)"; \
+		echo "GOARCH: $$(go env GOARCH)"; \
+	fi
+	@echo "ffmpeg: $$(command -v ffmpeg || echo 'ffmpeg-not-found')"
+	@echo "ffplay: $$(command -v ffplay || echo 'ffplay-not-found')"
+	@echo "=== End Environment Check ==="
+
+# Format Go code
+fmt:
+	@echo "Formatting Go code..."
+	@$(GO) fmt ./...
+	@echo "✓ Formatting complete"
+
+# Run go vet
+vet:
+	@echo "Running go vet..."
+	@$(GO) vet ./...
+	@echo "✓ Vet complete"
+
 # Build the RTMP server binary locally
 build: deps
 	@echo "Building RTMP server..."
-	@$(GO) build -o rtmp-server ./cmd/rtmp-server
-	@echo "✓ Build complete: ./rtmp-server"
+	@mkdir -p bin
+	@$(GO) build -o bin/rtmp-server ./cmd/rtmp-server
+	@echo "✓ Build complete: ./bin/rtmp-server"
 
 # Run the RTMP server locally
 run: build
 	@echo "Starting RTMP server on port 1935..."
 	@echo "Press Ctrl+C to stop"
-	@./rtmp-server
+	@./bin/rtmp-server
 
 # Run tests
 test: deps
@@ -67,7 +98,18 @@ deps:
 clean:
 	@echo "Cleaning build artifacts..."
 	@rm -f rtmp-server
+	@rm -rf bin
 	@echo "✓ Clean complete"
+
+# Integration test
+itest: build
+	@echo "Running integration test..."
+	@./scripts/itest.sh
+
+# CI pipeline: doctor -> fmt -> vet -> test -> build -> itest
+ci: doctor fmt vet test build itest
+	@echo ""
+	@echo "✓ CI pipeline complete!"
 
 # Build Docker image
 docker-build:

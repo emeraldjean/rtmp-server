@@ -14,7 +14,7 @@
 
 ### Prerequisites
 
-- Go 1.25 or later
+- Go 1.21 or later (tested with Go 1.23)
 - Git
 - Make (optional, for Makefile commands)
 - Docker (for containerized testing)
@@ -57,33 +57,38 @@ export METRICS_PORT=9090
 rtmp-server/
 ├── cmd/
 │   └── rtmp-server/
-│       └── main.go              # Application entry point
+│       └── main.go              # RTMP server with go-rtmp Handler
 ├── internal/
-│   └── metrics/
-│       ├── metrics.go          # Metrics collection and tracking
-│       └── web.go              # Web dashboard and HTTP handlers
-├── docs/                       # Documentation
-│   ├── ARCHITECTURE.md
-│   ├── API.md
-│   ├── DEPLOYMENT.md
-│   └── DEVELOPMENT.md
-├── deploy/
-│   └── docker/
-│       └── Dockerfile.rtmp-server
+│   ├── metrics/
+│   │   ├── metrics.go          # Metrics collection and tracking
+│   │   └── web.go              # Web dashboard and HTTP handlers
+│   ├── rtmp/
+│   │   ├── amf0.go             # AMF0 encoding/decoding
+│   │   ├── chunk_stream.go     # RTMP chunk stream handling
+│   │   ├── commands.go         # RTMP command processing
+│   │   └── chunk_header.go     # RTMP chunk headers
+│   └── stream/
+│       └── manager.go          # Stream management and media forwarding
+├── docs/                       # Comprehensive documentation
+├── deploy/                     # Deployment configurations
+├── scripts/                    # Test and utility scripts
 ├── go.mod                      # Go module definition
 ├── go.sum                      # Go module checksums
 ├── Makefile                    # Build and deployment commands
 ├── README.md                   # Project overview
+├── TESTING.md                  # Testing guide
+├── BUILD_FIX.md                # Build and implementation notes
 ├── LICENSE                     # License file
 └── .gitignore                  # Git ignore rules
 ```
 
-### Key Directories
+### Key Components
 
-- **`cmd/rtmp-server/`**: Main application entry point
-- **`internal/metrics/`**: Metrics collection and web interface
-- **`docs/`**: Comprehensive documentation
-- **`deploy/`**: Deployment configurations
+- **`cmd/rtmp-server/main.go`**: RTMP server using go-rtmp library
+- **`internal/rtmp/`**: RTMP protocol implementation (legacy, now using go-rtmp)
+- **`internal/stream/manager.go`**: Stream management and media forwarding
+- **`internal/metrics/`**: Prometheus metrics and web dashboard
+- **`docs/`**: Complete documentation suite
 
 ## Building and Testing
 
@@ -110,7 +115,7 @@ make run
 ### Testing
 
 ```bash
-# Run tests
+# Run all tests (unit tests)
 make test
 
 # Or manually
@@ -121,7 +126,22 @@ go test -cover ./...
 
 # Run tests with verbose output
 go test -v ./...
+
+# Run integration test (requires ffmpeg)
+make itest
+
+# Run full CI pipeline (doctor -> fmt -> vet -> test -> build -> itest)
+make ci
 ```
+
+**Note:** The integration test (`make itest`) requires `ffmpeg` to be installed. It will:
+- Generate a test video if missing
+- Start the RTMP server
+- Publish a stream via ffmpeg
+- Play the stream via ffmpeg
+- Verify endpoints and metrics
+
+If `ffmpeg` is not available, set `ALLOW_ITEST_SKIP=1` to skip the integration test.
 
 ### Testing RTMP Connections
 
@@ -360,9 +380,16 @@ git checkout -b feature/my-feature
 
 3. **Test your changes**:
 ```bash
-make test
-make build
-make run
+# Run full CI pipeline (recommended)
+make ci
+
+# Or run steps individually
+make doctor    # Check environment
+make fmt       # Format code
+make vet       # Run go vet
+make test      # Run unit tests
+make build     # Build binary
+make itest     # Run integration test
 ```
 
 4. **Commit changes**:

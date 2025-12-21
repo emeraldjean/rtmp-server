@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
+	"strings"
 )
+
 
 // AMF0Type represents AMF0 data types
 type AMF0Type byte
@@ -29,6 +32,9 @@ const (
 
 // AMF0Value represents an AMF0 value
 type AMF0Value interface{}
+
+// ECMAArray represents an AMF0 ECMA Array
+type ECMAArray map[string]interface{}
 
 // ReadAMF0 reads an AMF0 value from the reader
 func ReadAMF0(r io.Reader) (AMF0Value, error) {
@@ -127,16 +133,16 @@ func ReadAMF0(r io.Reader) (AMF0Value, error) {
 				// No more data
 				break
 			}
-			
+
 			amf0Type := AMF0Type(typeByte[0])
 			// Valid AMF0 types are 0x00-0x10, but some are unused
 			// Check if it's a known valid type
-			isValidType := (amf0Type == AMF0Number || amf0Type == AMF0Boolean || 
+			isValidType := (amf0Type == AMF0Number || amf0Type == AMF0Boolean ||
 				amf0Type == AMF0String || amf0Type == AMF0Object || amf0Type == AMF0Null ||
-				amf0Type == AMF0Undefined || amf0Type == AMF0ECMAArray || 
-				amf0Type == AMF0StrictArray || amf0Type == AMF0Date || 
+				amf0Type == AMF0Undefined || amf0Type == AMF0ECMAArray ||
+				amf0Type == AMF0StrictArray || amf0Type == AMF0Date ||
 				amf0Type == AMF0LongString || amf0Type == AMF0TypedObject)
-			
+
 			if !isValidType {
 				// Not a valid type - might be start of next key (key length byte)
 				// Check if it could be a key length (0x00-0xFF, but typically small)
@@ -174,18 +180,18 @@ func ReadAMF0(r io.Reader) (AMF0Value, error) {
 					break
 				}
 			}
-			
+
 			// Valid type, unread and read the full value
 			if unreader, ok := r.(interface{ UnreadByte() error }); ok {
 				if err := unreader.UnreadByte(); err != nil {
 					break
 				}
 			}
-			
+
 			value, err := ReadAMF0(r)
 			if err != nil {
 				// Check if it's an "unsupported type" error
-				if errStr := err.Error(); errStr != "" && len(errStr) >= 23 && 
+				if errStr := err.Error(); errStr != "" && len(errStr) >= 23 &&
 					errStr[:23] == "unsupported AMF0 type" {
 					// Invalid type byte - object is malformed, return what we have
 					break
@@ -242,13 +248,8 @@ func ReadAMF0(r io.Reader) (AMF0Value, error) {
 
 // writeAMF0Object writes an AMF0 object (helper function)
 func writeAMF0Object(w io.Writer, obj map[string]AMF0Value) error {
-	// Write as ECMA array
-	if _, err := w.Write([]byte{byte(AMF0ECMAArray)}); err != nil {
-		return err
-	}
-	buf := make([]byte, 4)
-	binary.BigEndian.PutUint32(buf, uint32(len(obj)))
-	if _, err := w.Write(buf); err != nil {
+	// Write as regular object (type 0x03)
+	if _, err := w.Write([]byte{byte(AMF0Object)}); err != nil {
 		return err
 	}
 	for key, val := range obj {
@@ -270,6 +271,72 @@ func writeAMF0Object(w io.Writer, obj map[string]AMF0Value) error {
 	}
 	_, err := w.Write([]byte{byte(AMF0ObjectEnd)})
 	return err
+}
+
+// writeAMF0ECMAArray writes an AMF0 ECMA array (helper function)
+func writeAMF0ECMAArray(w io.Writer, arr ECMAArray) error {
+	// Write as ECMA array (type 0x08)
+	if _, err := w.Write([]byte{byte(AMF0ECMAArray)}); err != nil {
+		return err
+	}
+	buf := make([]byte, 4)
+	binary.BigEndian.PutUint32(buf, uint32(len(arr))) // Associative count
+	if _, err := w.Write(buf); err != nil {
+		return err
+	}
+	for key, val := range arr {
+		keyLen := make([]byte, 2)
+		binary.BigEndian.PutUint16(keyLen, uint16(len(key)))
+		if _, err := w.Write(keyLen); err != nil {
+			return err
+		}
+		if _, err := w.Write([]byte(key)); err != nil {
+			return err
+		}
+		if err := WriteAMF0(w, val); err != nil {
+			return err
+		}
+	}
+	// Object end marker
+	if _, err := w.Write([]byte{0x00, 0x00}); err != nil {
+		return err
+	}
+	_, err := w.Write([]byte{byte(AMF0ObjectEnd)})
+	return err
+}
+
+// structToMap converts a struct to a map using mapstructure tags
+func structToMap(s interface{}) (map[string]interface{}, error) {
+	v := reflect.ValueOf(s)
+	if v.Kind() == reflect.Ptr {
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return nil, fmt.Errorf("not a struct")
+	}
+
+	result := make(map[string]interface{})
+	t := v.Type()
+
+	for i := 0; i < v.NumField(); i++ {
+		field := t.Field(i)
+		fieldValue := v.Field(i)
+
+		// Get the mapstructure tag
+		tag := field.Tag.Get("mapstructure")
+		if tag == "" {
+			tag = strings.ToLower(field.Name)
+		}
+
+		// Skip unexported fields
+		if !fieldValue.CanInterface() {
+			continue
+		}
+
+		result[tag] = fieldValue.Interface()
+	}
+
+	return result, nil
 }
 
 // WriteAMF0 writes an AMF0 value to the writer
@@ -327,6 +394,9 @@ func WriteAMF0(w io.Writer, value AMF0Value) error {
 	case map[string]AMF0Value:
 		return writeAMF0Object(w, v)
 
+	case ECMAArray:
+		return writeAMF0ECMAArray(w, v)
+
 	case map[string]interface{}:
 		// Convert to map[string]AMF0Value and write
 		// Recursively convert nested maps and other types
@@ -362,8 +432,18 @@ func WriteAMF0(w io.Writer, value AMF0Value) error {
 	case float32:
 		return WriteAMF0(w, float64(v))
 
+	case NetConnectionConnectCode:
+		// Encode as string
+		return WriteAMF0(w, string(v))
+
 	default:
+		// Try to handle structs by converting to map
+		if reflect.TypeOf(value).Kind() == reflect.Struct ||
+			(reflect.TypeOf(value).Kind() == reflect.Ptr && reflect.TypeOf(value).Elem().Kind() == reflect.Struct) {
+			if structMap, err := structToMap(value); err == nil {
+				return WriteAMF0(w, structMap)
+			}
+		}
 		return fmt.Errorf("unsupported AMF0 value type: %T", value)
 	}
 }
-

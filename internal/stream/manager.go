@@ -1,8 +1,15 @@
 package stream
 
 import (
+	"log"
 	"sync"
 	"time"
+)
+
+const (
+	// ViewerBufferSize is the maximum number of frames to buffer per viewer
+	// If buffer is full, frames are dropped (overflow policy)
+	ViewerBufferSize = 100
 )
 
 // Stream represents an active RTMP stream
@@ -21,10 +28,26 @@ type Publisher struct {
 	LastData    time.Time
 }
 
+// ViewerFrame represents a frame to be sent to a viewer
+type ViewerFrame struct {
+	ChunkStreamID uint32
+	Header        interface{} // *rtmp.ChunkMessageHeader
+	Payload       []byte
+}
+
+// WriteFrameFunc is a function that writes a frame to the chunk stream
+type WriteFrameFunc func(chunkStreamID uint32, header interface{}, payload []byte) error
+
+// MediaSender interface for sending media data (avoids circular imports)
+type MediaSender interface {
+	SendAudio(timestamp uint32, payload []byte) error
+	SendVideo(timestamp uint32, payload []byte) error
+}
+
 // Viewer represents a client viewing a stream
 type Viewer struct {
 	StreamName  string
-	ChunkStream interface{} // *rtmp.ChunkStream (use interface{} to avoid circular import)
+	MediaSender MediaSender // Interface for sending media data
 	ConnectedAt time.Time
 }
 
@@ -49,8 +72,8 @@ func (m *Manager) GetOrCreateStream(name string) *Stream {
 	stream, exists := m.streams[name]
 	if !exists {
 		stream = &Stream{
-			Name:    name,
-			Viewers: make(map[*Viewer]bool),
+			Name:      name,
+			Viewers:   make(map[*Viewer]bool),
 			CreatedAt: time.Now(),
 		}
 		m.streams[name] = stream
@@ -65,6 +88,12 @@ func (m *Manager) GetStream(name string) *Stream {
 	return m.streams[name]
 }
 
+// HasPublisher checks if a stream has a publisher
+func (m *Manager) HasPublisher(streamName string) bool {
+	stream := m.GetStream(streamName)
+	return stream != nil && stream.Publisher != nil
+}
+
 // SetPublisher sets the publisher for a stream
 func (m *Manager) SetPublisher(streamName string, publisher *Publisher) {
 	stream := m.GetOrCreateStream(streamName)
@@ -72,6 +101,16 @@ func (m *Manager) SetPublisher(streamName string, publisher *Publisher) {
 	defer stream.Mu.Unlock()
 	stream.Publisher = publisher
 }
+
+// NewViewer creates a new viewer
+func NewViewer(streamName string, mediaSender MediaSender) *Viewer {
+	return &Viewer{
+		StreamName:  streamName,
+		MediaSender: mediaSender,
+		ConnectedAt: time.Now(),
+	}
+}
+
 
 // AddViewer adds a viewer to a stream
 func (m *Manager) AddViewer(streamName string, viewer *Viewer) {
@@ -103,8 +142,39 @@ func (m *Manager) RemovePublisher(streamName string) {
 	stream.Publisher = nil
 }
 
-// BroadcastToViewers sends data to all viewers of a stream
-func (m *Manager) BroadcastToViewers(streamName string, messageTypeID uint8, timestamp uint32, payload []byte) {
+// BroadcastAudio sends audio data to all viewers of a stream
+func (m *Manager) BroadcastAudio(streamName string, timestamp uint32, payload []byte) {
+	log.Printf("BroadcastAudio: stream=%s, viewers=%d", streamName, len(m.GetStream(streamName).Viewers))
+	stream := m.GetStream(streamName)
+	if stream == nil || stream.Publisher == nil {
+		log.Printf("BroadcastAudio: no stream or publisher for %s", streamName)
+		return
+	}
+
+	stream.Mu.RLock()
+	viewers := make([]*Viewer, 0, len(stream.Viewers))
+	for viewer := range stream.Viewers {
+		viewers = append(viewers, viewer)
+	}
+	stream.Mu.RUnlock()
+
+	log.Printf("BroadcastAudio: sending to %d viewers", len(viewers))
+
+	// Send audio data to all viewers
+	for _, viewer := range viewers {
+		if viewer.MediaSender != nil {
+			log.Printf("BroadcastAudio: sending to viewer")
+			if err := viewer.MediaSender.SendAudio(timestamp, payload); err != nil {
+				log.Printf("Failed to send audio to viewer: %v", err)
+			}
+		} else {
+			log.Printf("BroadcastAudio: viewer has no MediaSender")
+		}
+	}
+}
+
+// BroadcastVideo sends video data to all viewers of a stream
+func (m *Manager) BroadcastVideo(streamName string, timestamp uint32, payload []byte) {
 	stream := m.GetStream(streamName)
 	if stream == nil || stream.Publisher == nil {
 		return
@@ -117,12 +187,14 @@ func (m *Manager) BroadcastToViewers(streamName string, messageTypeID uint8, tim
 	}
 	stream.Mu.RUnlock()
 
-	// Send to all viewers (actual sending will be handled by the caller)
-	// This just returns the list of viewers
-	_ = viewers
-	_ = messageTypeID
-	_ = timestamp
-	_ = payload
+	// Send video data to all viewers
+	for _, viewer := range viewers {
+		if viewer.MediaSender != nil {
+			if err := viewer.MediaSender.SendVideo(timestamp, payload); err != nil {
+				log.Printf("Failed to send video to viewer: %v", err)
+			}
+		}
+	}
 }
 
 // GetViewerCount returns the number of viewers for a stream
@@ -142,4 +214,3 @@ func (m *Manager) RemoveStream(streamName string) {
 	defer m.mu.Unlock()
 	delete(m.streams, streamName)
 }
-

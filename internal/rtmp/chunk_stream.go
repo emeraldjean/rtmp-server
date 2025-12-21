@@ -2,6 +2,7 @@ package rtmp
 
 import (
 	"io"
+	"net"
 	"sync"
 )
 
@@ -17,6 +18,11 @@ type ChunkStream struct {
 	// Track incomplete messages across chunks
 	incompleteMessages map[uint32]*incompleteMessage
 	incompleteMu       sync.Mutex
+	// Write mutex to serialize all writes (prevent interleaved chunks)
+	writeMu sync.Mutex
+	// Track previous write headers per chunk stream ID (for format selection)
+	writePrevHeaders   map[uint32]*ChunkMessageHeader
+	writePrevHeadersMu sync.RWMutex
 }
 
 // incompleteMessage tracks a message being assembled from multiple chunks
@@ -34,6 +40,7 @@ func NewChunkStream(conn io.ReadWriteCloser) *ChunkStream {
 		writeChunkSize:     128,
 		prevHeaders:        make(map[uint32]*ChunkMessageHeader),
 		incompleteMessages: make(map[uint32]*incompleteMessage),
+		writePrevHeaders:   make(map[uint32]*ChunkMessageHeader),
 	}
 }
 
@@ -56,7 +63,7 @@ func (cs *ChunkStream) ReadChunk() (*ChunkBasicHeader, *ChunkMessageHeader, []by
 	prevHeader := cs.prevHeaders[basicHeader.ChunkStreamID]
 	cs.prevHeadersMu.RUnlock()
 
-	// Read message header
+	// Read message header first (needed for all formats except format 3 continuation)
 	msgHeader, err := ReadChunkMessageHeader(cs.conn, basicHeader.Fmt, prevHeader)
 	if err != nil {
 		return nil, nil, nil, err
@@ -76,7 +83,10 @@ func (cs *ChunkStream) ReadChunk() (*ChunkBasicHeader, *ChunkMessageHeader, []by
 	payloadSize := int(msgHeader.MessageLength)
 
 	if hasIncomplete {
-		// Continue building the message - must be format 3 for same chunk stream
+		// Continue building the message - continuation chunks must be on the same chunk stream
+		// and should be format 3 (or format 1/2 in some cases, but format 3 is most common)
+		// We need to track which chunk stream ID the incomplete message is on
+		// For now, check if this is the same chunk stream and format 3
 		if basicHeader.Fmt == 3 {
 			// Format 3 continuation - check extended timestamp from original header
 			if incomplete.header.Timestamp == 0xFFFFFF {
@@ -85,20 +95,20 @@ func (cs *ChunkStream) ReadChunk() (*ChunkBasicHeader, *ChunkMessageHeader, []by
 					return nil, nil, nil, err
 				}
 			}
-			
+
 			// Read continuation chunk - use the incomplete message's size
 			remaining := int(incomplete.header.MessageLength) - len(incomplete.payload)
 			chunkSize := remaining
 			if chunkSize > int(cs.readChunkSize) {
 				chunkSize = int(cs.readChunkSize)
 			}
-			
+
 			chunkData := make([]byte, chunkSize)
 			n, err := io.ReadFull(cs.conn, chunkData)
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			
+
 			cs.incompleteMu.Lock()
 			incomplete.payload = append(incomplete.payload, chunkData[:n]...)
 			// Check if message is complete
@@ -107,16 +117,16 @@ func (cs *ChunkStream) ReadChunk() (*ChunkBasicHeader, *ChunkMessageHeader, []by
 				copy(payload, incomplete.payload[:incomplete.header.MessageLength])
 				delete(cs.incompleteMessages, basicHeader.ChunkStreamID)
 				cs.incompleteMu.Unlock()
+				// log.Printf("Completed incomplete message on CSID %d: %d bytes", basicHeader.ChunkStreamID, len(payload))
 				return basicHeader, incomplete.header, payload, nil
 			}
 			cs.incompleteMu.Unlock()
 			// Still incomplete, return nil to indicate we need more chunks
+			// log.Printf("Still incomplete on CSID %d: %d/%d bytes", basicHeader.ChunkStreamID, len(incomplete.payload), incomplete.header.MessageLength)
 			return nil, nil, nil, nil
 		} else {
-			// Different chunk stream or format - clear the incomplete message
-			cs.incompleteMu.Lock()
-			delete(cs.incompleteMessages, basicHeader.ChunkStreamID)
-			cs.incompleteMu.Unlock()
+			// Different chunk stream - this is a new message, keep the incomplete one
+			// and process this new message
 		}
 	}
 
@@ -127,13 +137,13 @@ func (cs *ChunkStream) ReadChunk() (*ChunkBasicHeader, *ChunkMessageHeader, []by
 		if firstChunkSize > int(cs.readChunkSize) {
 			firstChunkSize = int(cs.readChunkSize)
 		}
-		
+
 		payload = make([]byte, firstChunkSize)
 		n, err := io.ReadFull(cs.conn, payload)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		
+
 		// If message is larger than chunk size, we need to track it as incomplete
 		if payloadSize > int(cs.readChunkSize) {
 			cs.incompleteMu.Lock()
@@ -145,26 +155,55 @@ func (cs *ChunkStream) ReadChunk() (*ChunkBasicHeader, *ChunkMessageHeader, []by
 			// Return nil to indicate we need more chunks
 			return nil, nil, nil, nil
 		}
-		
+
 		// Complete message in one chunk
 		return basicHeader, msgHeader, payload[:n], nil
 	}
 
+	// Message with zero length - return with nil payload (this is valid for some message types)
 	return basicHeader, msgHeader, nil, nil
 }
 
 // WriteChunk writes a complete RTMP chunk
+// All writes are serialized via writeMu to prevent interleaved chunks
 func (cs *ChunkStream) WriteChunk(chunkStreamID uint32, msgHeader *ChunkMessageHeader, payload []byte) error {
-	// Determine format (use format 0 for new messages, format 3 for continuation)
+	cs.writeMu.Lock()
+	defer cs.writeMu.Unlock()
+
+	// Get previous header for this chunk stream to determine format
+	cs.writePrevHeadersMu.RLock()
+	prevHeader := cs.writePrevHeaders[chunkStreamID]
+	cs.writePrevHeadersMu.RUnlock()
+
+	// Determine format based on previous header
+	// Format 0: new message on this chunk stream
+	// Format 1: same chunk stream, different message (timestamp delta, same length/type)
+	// Format 2: same chunk stream, same message type/length, different timestamp
+	// Format 3: continuation of same message (or same everything)
 	format := uint8(0)
-	
+	if prevHeader != nil {
+		// Check if this is a continuation of the same message
+		if msgHeader.MessageLength == prevHeader.MessageLength &&
+			msgHeader.MessageTypeID == prevHeader.MessageTypeID &&
+			msgHeader.MessageStreamID == prevHeader.MessageStreamID {
+			// Same message - use format 3 for continuation chunks
+			format = 3
+		} else if msgHeader.MessageStreamID == prevHeader.MessageStreamID {
+			// Same message stream, different message - use format 1
+			format = 1
+		} else {
+			// Different message stream - use format 0
+			format = 0
+		}
+	}
+
 	// Write basic header
 	if err := WriteChunkBasicHeader(cs.conn, format, chunkStreamID); err != nil {
 		return err
 	}
 	// Estimate header size (will vary, but approximate)
 	cs.bytesWritten += 2
-	
+
 	// Write message header
 	if err := WriteChunkMessageHeader(cs.conn, format, msgHeader); err != nil {
 		return err
@@ -179,7 +218,7 @@ func (cs *ChunkStream) WriteChunk(chunkStreamID uint32, msgHeader *ChunkMessageH
 		headerSize = 0
 	}
 	cs.bytesWritten += int64(headerSize)
-	
+
 	if len(payload) <= int(cs.writeChunkSize) {
 		// Single chunk
 		if len(payload) > 0 {
@@ -224,6 +263,23 @@ func (cs *ChunkStream) WriteChunk(chunkStreamID uint32, msgHeader *ChunkMessageH
 		}
 	}
 
+	// Update previous header for this chunk stream
+	cs.writePrevHeadersMu.Lock()
+	cs.writePrevHeaders[chunkStreamID] = msgHeader
+	cs.writePrevHeadersMu.Unlock()
+
+	// Flush the connection to ensure data is sent immediately
+	// This is important for RTMP protocol timing
+	if tcpConn, ok := cs.conn.(*net.TCPConn); ok {
+		if err := tcpConn.SetNoDelay(true); err == nil {
+			// NoDelay is already set or set successfully
+		}
+	}
+	// Try to flush if the connection supports it
+	if flusher, ok := cs.conn.(interface{ Flush() error }); ok {
+		_ = flusher.Flush() // Ignore flush errors
+	}
+
 	return nil
 }
 
@@ -234,4 +290,3 @@ func (cs *ChunkStream) Close() error {
 	}
 	return nil
 }
-
