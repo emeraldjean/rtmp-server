@@ -1,6 +1,19 @@
 # RTMP Server
 
-A high-performance, production-ready RTMP (Real-Time Messaging Protocol) server implementation in Go. Features comprehensive metrics, monitoring, and extensibility for accepting and processing RTMP streams.
+An RTMP (Real-Time Messaging Protocol) server in Go: it takes in live audio and video and passes it on to viewers, with
+Prometheus metrics and a status page.
+
+> **Not in use by EmberChat.** It was written for EmberChat's live streams. Those now run on
+> [nonchalant](https://github.com/EvilUnicornLabs/nonchalant). Nothing of ours runs this server.
+
+| | |
+|---|---|
+| Who uses it | nobody we know of; anybody may try it under the [license](LICENSE) |
+| Where it runs | nowhere, neither in development nor live |
+| What a push or a pull request starts | `ci.yml`: build, vet and tests. Nothing is released or deployed, and tags start nothing |
+| How to go back | `git revert` |
+| How to run it | `make build && make run` (port 1935); tests with `go test ./...`, Go 1.26 |
+| Looked after by | its author; dependency updates only |
 
 **Author:** Emerald Jean
 
@@ -8,13 +21,12 @@ A high-performance, production-ready RTMP (Real-Time Messaging Protocol) server 
 
 ## Features
 
-- **Full RTMP Protocol Support**: Complete RTMP server implementation using the go-rtmp library
+- **RTMP**: handshake, publishing and playback (`internal/rtmp`)
 - **Live Streaming**: Real-time audio and video forwarding from publishers to viewers
 - **Industry Standard Compatibility**: Tested with FFmpeg and VLC clients
 - **Multi-Client Support**: Handles multiple concurrent publishers and viewers
 - **Comprehensive Metrics**: Prometheus metrics with detailed connection and stream statistics
 - **Health Monitoring**: Built-in health checks and status endpoints
-- **Production Ready**: Docker containerization and Kubernetes deployment support
 - **Configurable**: Environment-based configuration for ports and settings
 
 ### RTMP Features
@@ -38,14 +50,6 @@ make
 make build
 make run
 
-# Deploy to Kubernetes (builds, pushes, and deploys)
-make docker-deploy
-
-# View logs
-make logs
-
-# Check status
-make status
 ```
 
 See the [Makefile Commands](#makefile-commands) section below for all available commands.
@@ -90,54 +94,8 @@ cd rtmp-server
 go build -o rtmp-server ./cmd/rtmp-server
 ```
 
-### Docker Build
-
-```bash
-# From project root
-docker build -f deploy/docker/Dockerfile.rtmp-server -t registry.kuupo.com/rtmp-server:latest rtmp-server/
-```
-
-## Deployment to Kubernetes
-
-### 1. Build and Push Docker Image
-
-```bash
-# Make sure you're logged into the registry
-docker login registry.kuupo.com
-
-# Build and push
-./rtmp-server/build-and-push.sh
-```
-
-Or manually:
-```bash
-cd /home/tuomas/Projects/emberchat-service
-docker build -f deploy/docker/Dockerfile.rtmp-server -t registry.kuupo.com/rtmp-server:latest rtmp-server/
-docker push registry.kuupo.com/rtmp-server:latest
-```
-
-### 2. Deploy to Kubernetes
-
-```bash
-export KUBECONFIG=/home/tuomas/Projects/emberchat-service/emberchat.kubeconfig.yaml
-
-# Apply deployment and service
-kubectl apply -f deploy/k8s/rtmp-server-deployment.yaml
-kubectl apply -f deploy/k8s/rtmp-server-service.yaml
-```
-
-### 3. Check Status
-
-```bash
-# Check pods
-kubectl get pods -l app=rtmp-server
-
-# Check service
-kubectl get svc rtmp-server
-
-# View logs
-kubectl logs -l app=rtmp-server -f
-```
+The Docker and Kubernetes commands in the Makefile used files of an older repository that aren't here, so they don't work
+from this one.
 
 ## Testing
 
@@ -188,7 +146,7 @@ ffplay rtmp://<rtmp-server-service-ip>:1935/live/stream
 
 ## Makefile Commands
 
-The project includes a comprehensive Makefile with common development and deployment tasks. Run `make` or `make help` to see all available commands.
+The project includes a comprehensive Makefile with common development tasks. Run `make` or `make help` to see all available commands.
 
 ### Development Commands
 
@@ -203,37 +161,14 @@ The project includes a comprehensive Makefile with common development and deploy
 - `make deps` - Download and tidy Go dependencies
 - `make clean` - Remove build artifacts and binary
 
-### Docker Commands
 
-- `make docker-build` - Build Docker image (`registry.kuupo.com/rtmp-server:latest`)
-- `make docker-push` - Build and push Docker image to registry
-- `make docker-deploy` - Build, push, and deploy to Kubernetes (all-in-one)
-
-### Kubernetes Commands
-
-- `make deploy` - Deploy to Kubernetes (using kubeconfig from `../emberchat.kubeconfig.yaml`)
-- `make restart` - Restart the RTMP server deployment
-- `make logs` - Show RTMP server logs (follow mode)
-- `make status` - Show deployment status (pods, service, deployment)
-- `make port-forward` - Port forward RTMP server to `localhost:1935`
 
 ### Example Workflows
 
 ```bash
 # Local development
 make build && make run
-
-# Full Docker workflow
-make docker-deploy
-
-# Deploy and access locally
-make deploy && make port-forward
-
-# View logs while testing
-make logs
 ```
-
-**Note:** Kubernetes commands automatically use `../emberchat.kubeconfig.yaml` if `KUBECONFIG` is not set.
 
 ## Metrics & Monitoring
 
@@ -295,16 +230,10 @@ The RTMP server includes comprehensive Prometheus-compatible metrics and a human
 **Error Metrics:**
 - `rtmp_errors_total{type="..."}` - Errors by type (handshake, read, accept, etc.)
 
-### Accessing Metrics in Kubernetes
+### Opening the metrics
 
-```bash
-# Port forward to access metrics locally
-kubectl port-forward svc/rtmp-server 9090:9090
-
-# Then access:
-# - Dashboard: http://localhost:9090/stats
-# - Prometheus: http://localhost:9090/metrics
-```
+- Dashboard: http://localhost:9090/stats
+- Prometheus: http://localhost:9090/metrics
 
 ## Configuration
 
@@ -317,7 +246,7 @@ Comprehensive documentation is available in the `docs/` directory:
 
 - **[Architecture](docs/ARCHITECTURE.md)** - System architecture, components, and design decisions
 - **[API Reference](docs/API.md)** - HTTP API endpoints and metrics reference
-- **[Deployment Guide](docs/DEPLOYMENT.md)** - Local, Docker, and Kubernetes deployment instructions
+- **[Deployment Guide](docs/DEPLOYMENT.md)** - older deployment notes; the Docker and Kubernetes files they name aren't here
 - **[Development Guide](docs/DEVELOPMENT.md)** - Development setup, code style, and contributing
 - **[Troubleshooting](docs/TROUBLESHOOTING.md)** - Common issues and solutions
 
@@ -340,7 +269,6 @@ The server implements a complete RTMP live streaming server using the go-rtmp li
 - ✅ **Multi-Client Support**: Multiple concurrent publishers and viewers
 - ✅ **Industry Compatibility**: Tested with FFmpeg, VLC, and other RTMP clients
 - ✅ **Production Monitoring**: Comprehensive metrics, health checks, and dashboards
-- ✅ **Docker/Kubernetes**: Containerized deployment ready
 
 ### Stream Architecture
 
@@ -377,4 +305,3 @@ This software is licensed under a custom license. See [LICENSE](LICENSE) for ful
 Contributions are welcome! Please see [DEVELOPMENT.md](docs/DEVELOPMENT.md) for development guidelines and [CONTRIBUTING.md](docs/CONTRIBUTING.md) for contribution guidelines.
 
 **Note:** By contributing, you agree that your contributions will be licensed under the same license, and that Emerald Jean will be acknowledged as one of the authors.
-
